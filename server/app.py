@@ -1,13 +1,6 @@
 import logging
 
-try:
-    from . import create_app
-except ImportError:
-    from server import create_app
-
-import threading
-import asyncio
-
+from server import create_app
 from server.scheduler import scrapeScheduler
 from server.scrape import suru_scrape_task
 from server.logger import configure_logging
@@ -15,13 +8,11 @@ from server.logger import configure_logging
 app = create_app()
 
 if __name__ == '__main__':
-    print('running main')
     configure_logging()
     logger = logging.getLogger(__name__)
     logger.info('-=Logger Configured=-')
 
-    with app.app_context():
-        logger.info('Scheduled scrape task')
-        scrapeScheduler(suru_scrape_task())
-    logger.info('App running')
-    app.run(debug=True)
+    scrapeScheduler(app, suru_scrape_task)
+    logger.info('Scheduled scrape task')
+    # use_reloader=False so the debug reloader doesn't start a second scheduler
+    app.run(debug=True, use_reloader=False)
