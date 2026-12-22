@@ -12,13 +12,17 @@ SuruScraper is a wishlist & databasing service for customers of Suruga-ya and Su
 
 ## How to Setup
 
-1. Build the Docker container using the pre-configured docker-compose.yml
-2. Initialize the database with `flask --app suruscrapr init-db`
-3. Launch the app with `flask --app suruscrapr run --debug`
+1. Install backend deps: `pip install -r requirements.txt`
+2. Initialize the database with `flask --app server init-db`
+3. Build the frontend: `cd frontend && npm install && npm run build`
+4. Launch the app with `python -m server.app` (serves the UI and API on http://localhost:5000 and runs the scrape schedule)
+
+For frontend development, run Flask as above and `npm run dev` in `frontend/`; Vite proxies `/api` to Flask.
 
 ## Tools
 * Python 3.14
 * BeautifulSoup4
 * SQLite
 * Flask
+* React + Tailwind CSS (Vite)
 * Docker
