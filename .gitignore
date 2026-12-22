@@ -15,3 +15,7 @@ build/
 data/actualSeed.txt
 data/database.db
 tests/suruscraper.log
+
+node_modules/
+frontend/dist/
+server.log
