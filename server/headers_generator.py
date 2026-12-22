@@ -2,24 +2,18 @@ import logging
 logger = logging.getLogger(__name__)
 logger.info(f'Started in {__name__}')
 
-import random
+from server.sites import detect_site
 
-def generate_headers():
+# curl_cffi's Chrome impersonation already sends Chrome's own User-Agent, sec-ch-ua*, Accept,
+# Accept-Encoding and sec-fetch-* headers, in Chrome's order, matching its TLS/HTTP2 fingerprint.
+# Overriding those (e.g. with a random Firefox/Safari User-Agent) would contradict the fingerprint,
+# which is itself a bot signal. So only add what a real visitor's browser would differ on: language.
+ACCEPT_LANGUAGE = {
+    'jp': 'ja,en-US;q=0.9,en;q=0.8',
+    'com': 'en-US,en;q=0.9',
+}
 
-    user_agents = [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
-        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0"
-    ]
 
-    headers = {
-        "User-Agent": random.choice(user_agents),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.5",
-        "Accept-Encoding": "gzip, deflate, br",
-        "Connection": "keep-alive",
-        "Upgrade-In-Core-Requests": "1"
-    }
-
-    return headers
+def generate_headers(url: str = ''):
+    """Extra request headers for a product URL, layered on top of the impersonated browser's."""
+    return {'Accept-Language': ACCEPT_LANGUAGE.get(detect_site(url), ACCEPT_LANGUAGE['com'])}

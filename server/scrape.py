@@ -7,7 +7,7 @@ logger.info(f'Started in {__name__}')
 import time
 from datetime import datetime
 
-import requests
+from curl_cffi import requests as cffi_requests
 from bs4 import BeautifulSoup
 
 import json
@@ -78,14 +78,56 @@ def _scrape_all(db):
 
 	return counts
 
-# DONE: 
+# --- Fetching -----------------------------------------------------------------------------
+# curl_cffi impersonates a real Chrome build at the TLS (JA3/JA4) and HTTP/2 level, which plain
+# `requests` can't. One shared Session keeps cookies and connections between pages, like a browser
+# tab would. Target and timeout come from config.ini [scraper].
+
+_session = None
+
+
+def _scraper_settings():
+	config = configparser.ConfigParser()
+	config.read('config.ini')
+	section = config['scraper'] if config.has_section('scraper') else {}
+	return section.get('impersonate', 'chrome'), float(section.get('timeout', 15))
+
+
+def get_session():
+	global _session
+	if _session is None:
+		impersonate, _ = _scraper_settings()
+		_session = cffi_requests.Session(impersonate=impersonate)
+		logging.info(f"Scraper session impersonating {impersonate}")
+	return _session
+
+
+def reset_session():
+	"""Drop the shared session (e.g. after config changes); the next fetch makes a new one."""
+	global _session
+	if _session is not None:
+		_session.close()
+	_session = None
+
+
+def _is_challenge(response):
+	# Cloudflare's interstitial ("Just a moment...") comes back as 403/503 with this header or title.
+	if response.headers.get("cf-mitigated") == "challenge":
+		return True
+	return response.status_code in (403, 503) and "Just a moment" in response.text[:2000]
+
+
 def getSoup(url:str):
-	spoof = generate_headers()
-	
-	response = requests.get(url, timeout=10, headers=spoof)
+	_, timeout = _scraper_settings()
+	try:
+		response = get_session().get(url, timeout=timeout, headers=generate_headers(url))
+	except cffi_requests.RequestsError as e:
+		logging.error(f"FAILED TO LOCATE SOUP: request error for {url}: {e}")
+		return None
+
 	if response.status_code != 200:
-		# 403 here is usually suruga-ya.jp's Cloudflare bot check; 503 the .com maintenance page.
-		logging.error(f"FAILED TO LOCATE SOUP: {response.status_code} for {url}")
+		reason = "Cloudflare challenge" if _is_challenge(response) else f"HTTP {response.status_code}"
+		logging.error(f"FAILED TO LOCATE SOUP: {reason} for {url}")
 		return None
 	return BeautifulSoup(response.content, "lxml")
 
