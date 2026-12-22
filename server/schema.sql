@@ -1,7 +1,7 @@
 DROP TABLE IF EXISTS wishlist;
 DROP TABLE IF EXISTS user;
-DROP TABLE IF EXISTS wishlist_item_history;
-DROP TABLE IF EXISTS wishlist_item_stats;
+DROP TABLE IF EXISTS history_wishlist;
+DROP TABLE IF EXISTS stats_wishlist;
 
 CREATE TABLE user (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
