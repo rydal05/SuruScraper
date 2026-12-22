@@ -159,7 +159,7 @@ def init_db():
         seed_db()
         db.commit()
     except sqlite3.Error as e:
-        logging.error(f'Error occurred: {e}')
+        logger.error(f'Error occurred: {e}')
         db.rollback()
 
     finally:
@@ -171,7 +171,7 @@ def seed_db():
     pages = []
 
     if not Path(seed_path).exists():
-        logging.error("seed DNE")
+        logger.error("seed DNE")
         return
     
     with open(seed_path, 'r') as file:
@@ -180,13 +180,13 @@ def seed_db():
             if not cleaned_line:
                 continue
             pages.append((cleaned_line,))
-            logging.info(f"Found: {cleaned_line}")
+            logger.info(f"Found: {cleaned_line}")
 
     try:
         cursor.executemany("INSERT OR IGNORE INTO wishlist (url) VALUES (?)", pages)
         db.commit()
     except sqlite3.Error as e:
-        logging.error(f'Error occurred while seeding: {e}')
+        logger.error(f'Error occurred while seeding: {e}')
         # db.rollback()
 
 @click.command('init-db')

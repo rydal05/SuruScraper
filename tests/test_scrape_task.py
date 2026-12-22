@@ -37,7 +37,7 @@ def app(tmp_path, monkeypatch):
 def run_scrape(app, pages):
     """pages: url -> soup (or None for a failed fetch)."""
     with app.app_context(), mock.patch("server.scrape.time.sleep"), \
-            mock.patch("server.scrape.getSoup", side_effect=lambda url: pages[url]):
+            mock.patch("server.scrape.getSoup", side_effect=lambda url, *_: pages[url]):
         return suru_scrape_task()
 
 
@@ -101,7 +101,7 @@ def test_failed_fetch_is_counted_and_does_not_stop_the_rest(app):
 def test_exception_on_one_item_does_not_stop_the_rest(app):
     add(app, OTHER_URL, JP_URL)
 
-    def fetch(url):
+    def fetch(url, *_):
         if url == OTHER_URL:
             raise TimeoutError("boom")
         return jp_page()
@@ -117,7 +117,7 @@ def test_scrape_endpoint_reports_counts(app):
     client.post("/api/auth/register", json={"username": "me", "password": "pw"})
     client.post("/api/auth/login", json={"username": "me", "password": "pw"})
     with mock.patch("server.scrape.time.sleep"), \
-            mock.patch("server.scrape.getSoup", side_effect=lambda url: jp_page() if url == JP_URL else None):
+            mock.patch("server.scrape.getSoup", side_effect=lambda url, *_: jp_page() if url == JP_URL else None):
         response = client.post("/api/scrape")
     assert response.status_code == 200
     assert response.get_json()["message"].startswith("Scrape finished: updated 1 of 2 items. 1 could not be read")

@@ -24,11 +24,18 @@ def create_app(test_config=None):
     else:
         app.config.from_mapping(test_config)
 
+    if not app.testing:
+        # Every entry point builds the app here, so this covers flask run and python -m server.app.
+        from server.logger import configure_logging
+        configure_logging()
+
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     from . import auth, db, wishlist
 
     db.init_app(app)
+    from .scrape import debug_fetch_command
+    app.cli.add_command(debug_fetch_command)
     app.register_blueprint(auth.bp)
     app.register_blueprint(wishlist.bp)
 

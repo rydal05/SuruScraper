@@ -68,7 +68,8 @@ def scrape_now():
     from server.scrape import suru_scrape_task
 
     try:
-        result = suru_scrape_task()
+        logger.info('Manual scrape requested from the web UI')
+        result = suru_scrape_task(trigger='manual')
     except sqlite3.OperationalError:
         return jsonify(error=INIT_DB_HINT), 500
     except Exception as exc:

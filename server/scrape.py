@@ -14,48 +14,74 @@ import json
 from decimal import Decimal, InvalidOperation
 import configparser
 
+import click
+
+from server.debug_capture import save_response
 from server.headers_generator import generate_headers
 from server.db import add_price_history, get_db, update_item
 
 running = False
 
-def suru_scrape_task(): #TODO: also need to implement cleaner usage
+def suru_scrape_task(trigger="manual"): #TODO: also need to implement cleaner usage
 	"""Scrape every wishlist row. Must run inside a Flask app context.
 
 	Returns False if a scrape is already in progress, else a dict of counts:
 	{"total", "updated", "failed"}."""
 	global running
-	if running: return False
+	if running:
+		logger.warning(f"{trigger.capitalize()} scrape skipped: a scrape is already running")
+		return False
 	running = True
+	started = time.monotonic()
 	try:
-		return _scrape_all(get_db())
+		counts = _scrape_all(get_db(), trigger)
+	except Exception:
+		logger.exception(f"{trigger.capitalize()} scrape crashed")
+		raise
 	finally:
 		running = False
 
+	logger.info(
+		f"{trigger.capitalize()} scrape finished in {time.monotonic() - started:.1f}s: "
+		f"{counts['updated']} updated, {counts['failed']} failed, {counts['total']} total"
+	)
+	return counts
 
-def _scrape_all(db):
+
+def _fmt_price(price):
+	return "N/A" if price in (None, 0) else price
+
+
+def _scrape_all(db, trigger="manual"):
 
 	config = configparser.ConfigParser()
 	config.read('config.ini')
 	C_WAIT = float(config['settings']['waitTime'])
 
-	items = db.execute("SELECT id, url FROM wishlist").fetchall()
+	items = db.execute("SELECT id, url, name, price FROM wishlist ORDER BY id").fetchall()
 	counts = {"total": len(items), "updated": 0, "failed": 0}
+	total = len(items)
+	logger.info(
+		f"{trigger.capitalize()} scrape started: {total} items, {C_WAIT}s between requests, "
+		f"impersonating {_scraper_settings()[0]}"
+	)
 
-	for id, url in items:
+	for index, (id, url, old_name, old_price) in enumerate(items, start=1):
+		tag = f"[{index}/{total}]"
 		time.sleep(C_WAIT)
 		try:
-			soup = getSoup(url) # 1: pull page
+			soup = getSoup(url, tag) # 1: pull page
 			scraped = suruSchemaScrape(soup) if soup else None # 2: parse JSON-LD Product block
 			if not scraped:
 				counts["failed"] += 1
+				logger.warning(f"{tag} Skipped item {id}: nothing updated (see above)")
 				continue
 
 			SuruID, name, price, availability, inStockStamp, description, image = scraped
 			now = datetime.now()
 			checked = now.strftime("%m/%d/%Y %H:%M")
 
-			logging.info(f"Item {id} stats: {SuruID, name, price, availability}")
+			logger.debug(f"{tag} Parsed: {dict(SuruID=SuruID, name=name, price=price, availability=availability, image=image)}")
 			update_item(
 				id,
 				SuruID=SuruID,
@@ -71,9 +97,15 @@ def _scrape_all(db):
 				add_price_history(id, SuruID, price, availability, checked)
 			counts["updated"] += 1
 
-		except Exception as e:
+			price_note = f"price {_fmt_price(price)}"
+			if price is not None and price != old_price:
+				price_note += f" (was {_fmt_price(old_price)})"
+			stock = "in stock, last seen updated" if inStockStamp else f"not in stock ({str(availability or 'unknown').rsplit('/', 1)[-1]})"
+			logger.info(f"{tag} Updated '{name or old_name}': {price_note}, {stock}")
+
+		except Exception:
 			# One bad page shouldn't stop the rest of the wishlist from updating.
-			logging.error(f"Error scraping {url}:{e}")
+			logger.exception(f"{tag} Error scraping {url}")
 			counts["failed"] += 1
 
 	return counts
@@ -98,7 +130,7 @@ def get_session():
 	if _session is None:
 		impersonate, _ = _scraper_settings()
 		_session = cffi_requests.Session(impersonate=impersonate)
-		logging.info(f"Scraper session impersonating {impersonate}")
+		logger.info(f"Scraper session impersonating {impersonate}")
 	return _session
 
 
@@ -117,18 +149,32 @@ def _is_challenge(response):
 	return response.status_code in (403, 503) and "Just a moment" in response.text[:2000]
 
 
-def getSoup(url:str):
+def getSoup(url:str, tag:str=""):
+	prefix = f"{tag} " if tag else ""
 	_, timeout = _scraper_settings()
+	headers = generate_headers(url)
+	logger.debug(f"{prefix}GET {url} extra headers={headers}")
+	started = time.monotonic()
 	try:
-		response = get_session().get(url, timeout=timeout, headers=generate_headers(url))
+		response = get_session().get(url, timeout=timeout, headers=headers)
 	except cffi_requests.RequestsError as e:
-		logging.error(f"FAILED TO LOCATE SOUP: request error for {url}: {e}")
+		logger.error(f"{prefix}GET {url} failed after {time.monotonic() - started:.2f}s: {e}")
 		return None
 
+	elapsed = time.monotonic() - started
+	size_kb = len(response.content) / 1024
 	if response.status_code != 200:
-		reason = "Cloudflare challenge" if _is_challenge(response) else f"HTTP {response.status_code}"
-		logging.error(f"FAILED TO LOCATE SOUP: {reason} for {url}")
+		if _is_challenge(response):
+			reason = f"blocked by Cloudflare challenge (HTTP {response.status_code})"
+		elif response.status_code == 503:
+			reason = "HTTP 503 (site down or under maintenance)"
+		else:
+			reason = f"HTTP {response.status_code}"
+		logger.error(f"{prefix}GET {url} -> {reason} in {elapsed:.2f}s")
+		save_response(response, url, reason, _scraper_settings()[0], headers)
 		return None
+
+	logger.info(f"{prefix}GET {url} -> HTTP 200 in {elapsed:.2f}s ({size_kb:.0f} KB)")
 	return BeautifulSoup(response.content, "lxml")
 
 def _iter_json_ld_nodes(data):
@@ -148,7 +194,7 @@ def _find_product(soup:BeautifulSoup):
 		try:
 			data = json.loads(script_tag.string or "")
 		except json.JSONDecodeError:
-			logging.error("Error decoding json")
+			logger.warning("Skipping an ld+json block that is not valid JSON")
 			continue
 
 		for node in _iter_json_ld_nodes(data):
@@ -197,7 +243,9 @@ def _pick_offer(offers):
 
 def suruSchemaScrape(soup:BeautifulSoup): # Compliant with surugaya US and JP site
 	product = _find_product(soup)
-	if product is None: logging.error("RETURNING: INVALID SCRIPT"); return None
+	if product is None:
+		logger.error("No JSON-LD Product block on the page (not a product page, or the site layout changed)")
+		return None
 
 	offer = _pick_offer(product.get("offers"))
 
@@ -219,3 +267,38 @@ def suruSchemaScrape(soup:BeautifulSoup): # Compliant with surugaya US and JP si
 
 	return SuruID, name, price, availability, dateLastSeen, description, image
 	# head > script (type = application/ld+json") > Product
+
+
+# --- flask --app server debug-fetch URL --------------------------------------------------
+
+@click.command('debug-fetch')
+@click.argument('url')
+def debug_fetch_command(url):
+	"""Fetch one URL exactly as the scraper would, save the response, and print what came back."""
+	impersonate, timeout = _scraper_settings()
+	headers = generate_headers(url)
+	click.echo(f"GET {url}\n  impersonate={impersonate} extra headers={headers}")
+	try:
+		response = get_session().get(url, timeout=timeout, headers=headers)
+	except cffi_requests.RequestsError as e:
+		raise click.ClickException(f"request failed: {e}")
+
+	reason = "ok" if response.status_code == 200 else (
+		"Cloudflare challenge" if _is_challenge(response) else f"HTTP {response.status_code}")
+	path = save_response(response, url, reason, impersonate, headers, force=True)
+	details = json.loads(path.read_text(encoding="utf-8")) if path else {}
+	resp = details.get("response", {})
+
+	click.echo(f"  -> HTTP {response.status_code} ({reason}), {resp.get('http_version')}, "
+		f"{resp.get('bytes')} bytes in {resp.get('elapsed_seconds')}s from {resp.get('server_ip')}")
+	for key, value in resp.get("key_headers", {}).items():
+		click.echo(f"     {key}: {value}")
+	if resp.get("cookies_set"):
+		click.echo(f"     cookies set: {', '.join(resp['cookies_set'])}")
+	if details.get("cloudflare"):
+		click.echo(f"  Cloudflare page markers: {details['cloudflare']}")
+	if response.status_code == 200:
+		product = _find_product(BeautifulSoup(response.content, "lxml"))
+		click.echo(f"  Product JSON-LD found: {'yes' if product else 'no'}")
+	if path:
+		click.echo(f"  saved: {path.with_suffix('.html')}\n         {path}")

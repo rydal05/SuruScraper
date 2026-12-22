@@ -20,9 +20,15 @@ def scrapeScheduler(app, func):
     """Run func on the config.ini cron schedule, inside an app context so it can use get_db()."""
     def job():
         with app.app_context():
-            func()
+            try:
+                func(trigger='scheduled')
+            except Exception:
+                logger.exception('Scheduled scrape failed')
 
     scheduler = BackgroundScheduler()
-    scheduler.add_job(job, 'cron', hour=c_hour, minute=c_minute)
+    scheduled = scheduler.add_job(job, 'cron', hour=c_hour, minute=c_minute)
     scheduler.start()
+    logger.info(
+        f'Scrape scheduled (cron hour={c_hour!r} minute={c_minute!r}); next run {scheduled.next_run_time:%Y-%m-%d %H:%M}'
+    )
     return scheduler

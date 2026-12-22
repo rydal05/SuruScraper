@@ -19,3 +19,4 @@ tests/suruscraper.log
 node_modules/
 frontend/dist/
 server.log
+data/debug_responses/
