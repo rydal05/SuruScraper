@@ -16,9 +16,13 @@ config.read('config.ini')
 c_hour = config['settings']['hourSchedule']
 c_minute = config['settings']['minuteSchedule']
 
-def scrapeScheduler(func):
+def scrapeScheduler(app, func):
+    """Run func on the config.ini cron schedule, inside an app context so it can use get_db()."""
+    def job():
+        with app.app_context():
+            func()
+
     scheduler = BackgroundScheduler()
-
-    scheduler.add_job(func,'cron',hour=c_hour, minute=c_minute)
-
+    scheduler.add_job(job, 'cron', hour=c_hour, minute=c_minute)
     scheduler.start()
+    return scheduler

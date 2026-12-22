@@ -18,10 +18,21 @@ from server.db import get_db, update_item
 
 running = False
 
-def suru_scrape_task(db): #TODO: also need to implement cleaner usage
-	if running: return None
+def suru_scrape_task(): #TODO: also need to implement cleaner usage
+	"""Scrape every wishlist row. Must run inside a Flask app context.
+
+	Returns False if a scrape is already in progress."""
+	global running
+	if running: return False
 	running = True
-	# return if database is locked & in use
+	try:
+		_scrape_all(get_db())
+	finally:
+		running = False
+	return True
+
+
+def _scrape_all(db):
 
 	config = configparser.ConfigParser()
 	config.read('config.ini')
@@ -36,18 +47,17 @@ def suru_scrape_task(db): #TODO: also need to implement cleaner usage
 
 			if not soup: continue # 2: check if pull successful
 
-			SuruID, name, price, availability, dateLastSeen, description, image = suruSchemaScrape(soup)
+			scraped = suruSchemaScrape(soup)
+			if not scraped: continue
+			SuruID, name, price, availability, dateLastSeen, description, image = scraped
 			
 			logging.info(f"Current item stats: {SuruID, name, price, availability, dateLastSeen, description, image}")
 			logging.info(f"We are inserting it into location {id}")
 			update_item(id, SuruID, name, price, availability, dateLastSeen, description, image)
 			
 		except Exception as e:
-			running = False
-			logging.error(f"Error scraping {url}:{e}",flush=True)
+			logging.error(f"Error scraping {url}:{e}")
 			break
-	db.close()
-	running = False
 
 # DONE: 
 def getSoup(url:str):
@@ -83,7 +93,7 @@ def suruSchemaScrape(soup:BeautifulSoup): # Compliant with surugaya US and JP si
 	availability = parsed_json['offers']['availability']
 	dateLastSeen = None
 
-	if availability:
+	if availability and "InStock" in str(availability):
 		curDate = datetime.now().strftime("%m/%d/%Y %H:%M")
 		dateLastSeen = curDate
 	

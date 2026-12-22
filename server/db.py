@@ -63,8 +63,7 @@ def get_item_by_id(item_id: int):
 def insert_wishlist(url: str):
     db = get_db()
     db.execute(
-        'INSERT OR IGNORE INTO wishlist (url, name, price, dateLastSeen, timeLastSeen, cleaned) '
-        "VALUES (?, 'BLANK', 0, NULL, NULL, 0)",
+        "INSERT OR IGNORE INTO wishlist (url, name) VALUES (?, 'BLANK')",
         (url,),
     )
     db.commit()
@@ -76,13 +75,16 @@ def pop_wishlist():
 
 
 def add_item(url, name):
+    """Insert a wishlist row; returns False if the URL is already tracked."""
+    # Leave the other columns to their schema defaults: they're NOT NULL, and
+    # INSERT OR IGNORE would silently drop a row that tried to set them to NULL.
     db = get_db()
-    db.execute(
-        'INSERT OR IGNORE INTO wishlist (url, name, price, dateLastSeen, timeLastSeen, cleaned) '
-        'VALUES (?, ?, 0, NULL, NULL, 0)',
+    cursor = db.execute(
+        'INSERT OR IGNORE INTO wishlist (url, name) VALUES (?, ?)',
         (url, name),
     )
     db.commit()
+    return cursor.rowcount == 1
 
 def update_item(id: int,SuruID: str, name=None, price=None, availability=None, dateLastSeen=None, description=None,image=None, timeLastSeen=None):
     fields = []
@@ -175,7 +177,9 @@ def seed_db():
     
     with open(seed_path, 'r') as file:
         for line in file:
-            cleaned_line = line.strip("\n")
+            cleaned_line = line.strip()
+            if not cleaned_line:
+                continue
             pages.append((cleaned_line,))
             logging.info(f"Found: {cleaned_line}")
 
