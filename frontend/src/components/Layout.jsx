@@ -38,7 +38,6 @@ export default function Layout() {
           </div>
           <nav className="col-start-2 row-start-2 space-x-1">
             <Link to="/">Home</Link>
-            <Link to="/create">Add</Link>
             <Link to="/settings">Settings</Link>
             {user ? (
               <a href="/logout" onClick={logOut}>

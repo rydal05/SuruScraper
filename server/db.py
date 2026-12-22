@@ -74,15 +74,19 @@ def pop_wishlist():
     return None
 
 
-def add_item(url, name):
+def add_item(url, name=None):
     """Insert a wishlist row; returns False if the URL is already tracked."""
     # Leave the other columns to their schema defaults: they're NOT NULL, and
     # INSERT OR IGNORE would silently drop a row that tried to set them to NULL.
+    # Without a name the row gets the schema default ("N/A") until the scraper fills it in.
     db = get_db()
-    cursor = db.execute(
-        'INSERT OR IGNORE INTO wishlist (url, name) VALUES (?, ?)',
-        (url, name),
-    )
+    if name is None:
+        cursor = db.execute('INSERT OR IGNORE INTO wishlist (url) VALUES (?)', (url,))
+    else:
+        cursor = db.execute(
+            'INSERT OR IGNORE INTO wishlist (url, name) VALUES (?, ?)',
+            (url, name),
+        )
     db.commit()
     return cursor.rowcount == 1
 

@@ -35,7 +35,7 @@ export const api = {
   logout: () => request('POST', '/auth/logout'),
 
   items: () => request('GET', '/items'),
-  addItem: (url, name, site) => request('POST', '/items', { url, name, site }),
+  addItem: (url) => request('POST', '/items', { url }), // site (.com / .jp) is inferred server-side
   deleteItem: (id) => request('DELETE', `/items/${id}`),
   scrapeNow: () => request('POST', '/scrape'),
 

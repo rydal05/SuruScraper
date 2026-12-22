@@ -10,6 +10,8 @@ export default function Home() {
   const { refresh } = useSession()
   const [items, setItems] = useState([])
   const [scraping, setScraping] = useState(false)
+  const [newUrl, setNewUrl] = useState('')
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -37,6 +39,25 @@ export default function Home() {
     }
   }
 
+  async function addItem(event) {
+    event.preventDefault()
+    const url = newUrl.trim()
+    if (!url) {
+      flash('A wishlist URL is required.')
+      return
+    }
+    setAdding(true)
+    try {
+      flash((await api.addItem(url)).message)
+      setNewUrl('')
+      load()
+    } catch (error) {
+      flash(error.message)
+    } finally {
+      setAdding(false)
+    }
+  }
+
   async function remove(id) {
     try {
       flash((await api.deleteItem(id)).message)
@@ -59,6 +80,23 @@ export default function Home() {
       </section>
 
       <section>
+        <form method="post" onSubmit={addItem}>
+          <label htmlFor="url">Product URL</label>{' '}
+          <input
+            name="url"
+            id="url"
+            value={newUrl}
+            onChange={(event) => setNewUrl(event.target.value)}
+            placeholder="https://www.suruga-ya.jp/product/detail/..."
+            required
+          />{' '}
+          <button type="submit" disabled={adding}>
+            Add to Wishlist
+          </button>
+        </form>
+      </section>
+
+      <section>
         <article>
           <header>
             <span> {items.length} items</span>
@@ -77,7 +115,7 @@ export default function Home() {
               <tbody>
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>No wishlist entries yet. Use Add Item to seed the tracker.</td>
+                    <td colSpan={6}>No wishlist entries yet. Add a product URL above to seed the tracker.</td>
                   </tr>
                 ) : (
                   items.map((item) => (

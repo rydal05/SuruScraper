@@ -8,6 +8,7 @@ from flask import Blueprint, jsonify, request, session
 
 from server.auth import INIT_DB_HINT, login_required
 from server.db import add_item, delete_item, get_all_items, seed_db
+from server.sites import SITE_LABELS, detect_site, normalize_url
 
 bp = Blueprint('wishlist', __name__, url_prefix='/api')
 
@@ -26,28 +27,32 @@ def _settings():
 @bp.get('/items')
 @login_required
 def list_items():
-    return jsonify(items=[dict(row) for row in get_all_items()])
+    return jsonify(items=[{**dict(row), 'site': detect_site(row['url'])} for row in get_all_items()])
 
 
 @bp.post('/items')
 @login_required
 def create_item():
     data = request.get_json(silent=True) or {}
-    url = (data.get('url') or '').strip()
-    display_name = (data.get('name') or '').strip() or 'BLANK'
+    raw_url = (data.get('url') or '').strip()
 
-    if not url:
+    if not raw_url:
         return jsonify(error='A wishlist URL is required.'), 400
 
+    site = detect_site(raw_url)
+    if site is None:
+        return jsonify(error='Only suruga-ya.com and suruga-ya.jp product links are supported.'), 400
+    url = normalize_url(raw_url)
+
     try:
-        added = add_item(url, display_name)
+        added = add_item(url)
     except sqlite3.OperationalError:
         return jsonify(error=INIT_DB_HINT), 500
 
     if not added:
         return jsonify(error='That URL is already on the wishlist.'), 409
 
-    return jsonify(message='Wishlist item added.'), 201
+    return jsonify(message=f'Wishlist item added from {SITE_LABELS[site]}.', site=site), 201
 
 
 @bp.delete('/items/<int:item_id>')
