@@ -10,7 +10,8 @@ from datetime import datetime
 import requests
 from bs4 import BeautifulSoup
 
-import json 
+import json
+from decimal import Decimal, InvalidOperation
 import configparser
 
 from server.headers_generator import generate_headers
@@ -69,39 +70,91 @@ def getSoup(url:str):
 		return None
 	return BeautifulSoup(response.content, "lxml")
 
-def suruSchemaScrape(soup:BeautifulSoup): # Compliant with surugaya US and JP site
-	scripts = soup.find_all("script", type="application/ld+json")
-	valid_script = None
-	parsed_json = {}
+def _iter_json_ld_nodes(data):
+	# EN pages hold a single JSON-LD object; JP pages wrap it in a list. Also accept @graph.
+	if isinstance(data, list):
+		for node in data:
+			yield from _iter_json_ld_nodes(node)
+	elif isinstance(data, dict):
+		yield data
+		if isinstance(data.get("@graph"), list):
+			yield from _iter_json_ld_nodes(data["@graph"])
 
-	for script_tag in scripts: # multiple script tags contain json information the one we're looking for has a particular variable assignment that we iterate for
+
+def _find_product(soup:BeautifulSoup):
+	# Several ld+json script tags exist (e.g. BreadcrumbList); return the Product one.
+	for script_tag in soup.find_all("script", type="application/ld+json"):
 		try:
-			json_data = script_tag.string
-			parsed_json = json.loads(json_data)
-
-			if "Product" in str(parsed_json.get("@type", {})):
-				valid_script = parsed_json
-				break
+			data = json.loads(script_tag.string or "")
 		except json.JSONDecodeError:
 			logging.error("Error decoding json")
+			continue
 
-	if valid_script == None: logging.error("RETURNING: INVALID SCRIPT"); return None
+		for node in _iter_json_ld_nodes(data):
+			if "Product" in str(node.get("@type", "")):
+				return node
+	return None
 
-	SuruID = parsed_json.get('productID') if 'productID' in parsed_json else None
-	name = parsed_json.get('name') if 'name' in parsed_json else None
-	price = parsed_json['offers']['price'] #offers is nested dict
-	availability = parsed_json['offers']['availability']
+
+def _clean_text(value):
+	# JP text often ends in full-width spaces (U+3000); str.strip() removes those too.
+	if value is None:
+		return None
+	value = str(value).strip()
+	return value or None
+
+
+def _parse_price(value):
+	# EN gives a number, JP a string like "2500". Whole amounts become int (schema column is INTEGER).
+	if value is None or value == "":
+		return None
+	try:
+		price = Decimal(str(value).replace(",", ""))
+	except InvalidOperation:
+		return None
+	return int(price) if price == price.to_integral_value() else float(price)
+
+
+def _is_in_stock(availability):
+	return availability is not None and "InStock" in str(availability)
+
+
+def _pick_offer(offers):
+	# EN: a single Offer object. JP: a list of Offers. Prefer in-stock offers, then the cheapest.
+	if isinstance(offers, dict):
+		offers = [offers]
+	offers = [offer for offer in (offers or []) if isinstance(offer, dict)]
+	if not offers:
+		return {}
+
+	def sort_key(offer):
+		price = _parse_price(offer.get("price"))
+		return (not _is_in_stock(offer.get("availability")), price is None, price or 0)
+
+	return min(offers, key=sort_key)
+
+
+def suruSchemaScrape(soup:BeautifulSoup): # Compliant with surugaya US and JP site
+	product = _find_product(soup)
+	if product is None: logging.error("RETURNING: INVALID SCRIPT"); return None
+
+	offer = _pick_offer(product.get("offers"))
+
+	SuruID = _clean_text(product.get("productID"))
+	name = _clean_text(product.get("name"))
+	price = _parse_price(offer.get("price"))
+	availability = offer.get("availability") or None
 	dateLastSeen = None
 
-	if availability and "InStock" in str(availability):
-		curDate = datetime.now().strftime("%m/%d/%Y %H:%M")
-		dateLastSeen = curDate
-	
-	release_date = parsed_json.get('releaseDate') if 'releaseDate' in parsed_json else None
+	if _is_in_stock(availability):
+		dateLastSeen = datetime.now().strftime("%m/%d/%Y %H:%M")
 
-	description = parsed_json.get('description') if 'description' in parsed_json else None
-	image = parsed_json.get('image') if 'image' in parsed_json else None
+	release_date = _clean_text(product.get("releaseDate"))
 
+	description = _clean_text(product.get("description"))
+	image = product.get("image") or None
+	if isinstance(image, list):
+		image = image[0] if image else None
 
 	return SuruID, name, price, availability, dateLastSeen, description, image
-	# head > script (type = application/ld+json") > name
+	# head > script (type = application/ld+json") > Product
