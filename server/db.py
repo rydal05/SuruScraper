@@ -42,7 +42,7 @@ def has_users():
 def get_all_items():
     try:
         return get_db().execute(
-            'SELECT id, url, name, price, dateLastSeen, timeLastSeen, cleaned '
+            'SELECT id, url, name, price, availability, dateLastSeen, timeLastSeen, lastChecked, cleaned '
             'FROM wishlist ORDER BY id DESC'
         ).fetchall()
     except sqlite3.OperationalError:
@@ -52,7 +52,7 @@ def get_all_items():
 def get_item_by_id(item_id: int):
     try:
         return dict(get_db().execute(
-            'SELECT id, url, name, price, dateLastSeen, timeLastSeen, cleaned '
+            'SELECT id, url, name, price, availability, dateLastSeen, timeLastSeen, lastChecked, cleaned '
             'FROM wishlist WHERE id = ?',
             (item_id,)
         ).fetchone())
@@ -90,43 +90,37 @@ def add_item(url, name=None):
     db.commit()
     return cursor.rowcount == 1
 
-def update_item(id: int,SuruID: str, name=None, price=None, availability=None, dateLastSeen=None, description=None,image=None, timeLastSeen=None):
-    fields = []
-    values = []
-
-    if SuruID is not None:
-        fields.append('SuruID = ?')
-        values.append(SuruID)
-
-    if name is not None:
-        fields.append('name = ?')
-        values.append(name)
-
-    if price is not None:
-        fields.append('price = ?')
-        values.append(price)
-
-    if dateLastSeen is not None:
-        fields.append('dateLastSeen = ?')
-        values.append(dateLastSeen)
-
-    if timeLastSeen is not None:
-        fields.append('timeLastSeen = ?')
-        values.append(timeLastSeen)
-
-    if not fields:
+def update_item(id: int, SuruID=None, name=None, price=None, availability=None,
+                dateLastSeen=None, timeLastSeen=None, lastChecked=None):
+    """Write the non-None fields to a wishlist row (None means "leave as is")."""
+    updates = {
+        'SuruID': SuruID,
+        'name': name,
+        'price': price,
+        'availability': availability,
+        'dateLastSeen': dateLastSeen,
+        'timeLastSeen': timeLastSeen,
+        'lastChecked': lastChecked,
+    }
+    updates = {column: value for column, value in updates.items() if value is not None}
+    if not updates:
         return
 
-    values.append(id)
-
     db = get_db()
-    cursor = db.cursor()
-
-    cursor.execute(
-        f'UPDATE wishlist SET {", ".join(fields)} WHERE id = ?',
-        values,
+    db.execute(
+        f'UPDATE wishlist SET {", ".join(f"{column} = ?" for column in updates)} WHERE id = ?',
+        [*updates.values(), id],
     )
+    db.commit()
 
+
+def add_price_history(wishlist_id: int, SuruID, price, availability, seen_datetime: str):
+    db = get_db()
+    db.execute(
+        'INSERT INTO history_wishlist (SuruID, wishlist_id, price, availability, seen_datetime) '
+        'VALUES (?, ?, ?, ?, ?)',
+        (SuruID or 'N/A', wishlist_id, str(price), availability, seen_datetime),
+    )
     db.commit()
 
 
@@ -140,6 +134,7 @@ def isCleaned(item_id: str):
 
 def delete_item(item_id: int):
     db = get_db()
+    db.execute('DELETE FROM history_wishlist WHERE wishlist_id = ?', (item_id,))
     db.execute('DELETE FROM wishlist WHERE id = ?', (item_id,))
     db.commit()
 
@@ -206,6 +201,32 @@ sqlite3.register_converter(
 )
 
 
+# Columns added after the first schema version: (table, column, definition).
+# migrate_db() adds any that an existing database is missing, so upgrading doesn't need init-db
+# (which would wipe the wishlist).
+ADDED_COLUMNS = [
+    ('wishlist', 'availability', 'TEXT'),
+    ('wishlist', 'lastChecked', 'TEXT'),
+    ('history_wishlist', 'availability', 'TEXT'),
+]
+
+
+def migrate_db():
+    db = get_db()
+    for table, column, definition in ADDED_COLUMNS:
+        existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+        if existing and column not in existing:  # empty set: table not created yet (pre init-db)
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+            logger.info(f'Added column {table}.{column}')
+    db.commit()
+
+
 def init_app(app):
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
+
+    with app.app_context():
+        try:
+            migrate_db()
+        except sqlite3.Error as e:
+            logger.error(f'Database migration failed: {e}')

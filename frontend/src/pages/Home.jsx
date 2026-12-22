@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { useFlash } from '../lib/flash'
 import { useSession } from '../lib/session'
+import { formatLastSeen, formatPrice } from '../lib/format'
 import { useTitle } from '../lib/useTitle'
 
 export default function Home() {
@@ -128,8 +129,10 @@ export default function Home() {
                           {item.url}
                         </a>
                       </td>
-                      <td>{item.price}</td>
-                      <td>{item.dateLastSeen}</td>
+                      <td>{formatPrice(item)}</td>
+                      <td title={item.lastChecked ? `Last checked ${item.lastChecked}` : 'Not checked yet'}>
+                        {formatLastSeen(item)}
+                      </td>
                       <td>
                         <button type="button" onClick={() => remove(item.id)}>
                           Remove

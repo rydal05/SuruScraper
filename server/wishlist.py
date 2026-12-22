@@ -68,16 +68,20 @@ def scrape_now():
     from server.scrape import suru_scrape_task
 
     try:
-        started = suru_scrape_task()
+        result = suru_scrape_task()
     except sqlite3.OperationalError:
         return jsonify(error=INIT_DB_HINT), 500
     except Exception as exc:
         logger.exception('Manual scrape failed')
         return jsonify(error=f'Scrape failed: {exc}'), 500
 
-    if started is False:
+    if result is False:
         return jsonify(error='A scrape is already running.'), 409
-    return jsonify(message='Scrape started and completed for the current wishlist.')
+
+    message = f"Scrape finished: updated {result['updated']} of {result['total']} items."
+    if result['failed']:
+        message += f" {result['failed']} could not be read (blocked, unavailable or not a product page; see server log)."
+    return jsonify(message=message, result=result)
 
 
 @bp.get('/settings')

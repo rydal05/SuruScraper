@@ -15,22 +15,22 @@ from decimal import Decimal, InvalidOperation
 import configparser
 
 from server.headers_generator import generate_headers
-from server.db import get_db, update_item
+from server.db import add_price_history, get_db, update_item
 
 running = False
 
 def suru_scrape_task(): #TODO: also need to implement cleaner usage
 	"""Scrape every wishlist row. Must run inside a Flask app context.
 
-	Returns False if a scrape is already in progress."""
+	Returns False if a scrape is already in progress, else a dict of counts:
+	{"total", "updated", "failed"}."""
 	global running
 	if running: return False
 	running = True
 	try:
-		_scrape_all(get_db())
+		return _scrape_all(get_db())
 	finally:
 		running = False
-	return True
 
 
 def _scrape_all(db):
@@ -40,25 +40,43 @@ def _scrape_all(db):
 	C_WAIT = float(config['settings']['waitTime'])
 
 	items = db.execute("SELECT id, url FROM wishlist").fetchall()
+	counts = {"total": len(items), "updated": 0, "failed": 0}
 
 	for id, url in items:
 		time.sleep(C_WAIT)
 		try:
 			soup = getSoup(url) # 1: pull page
+			scraped = suruSchemaScrape(soup) if soup else None # 2: parse JSON-LD Product block
+			if not scraped:
+				counts["failed"] += 1
+				continue
 
-			if not soup: continue # 2: check if pull successful
+			SuruID, name, price, availability, inStockStamp, description, image = scraped
+			now = datetime.now()
+			checked = now.strftime("%m/%d/%Y %H:%M")
 
-			scraped = suruSchemaScrape(soup)
-			if not scraped: continue
-			SuruID, name, price, availability, dateLastSeen, description, image = scraped
-			
-			logging.info(f"Current item stats: {SuruID, name, price, availability, dateLastSeen, description, image}")
-			logging.info(f"We are inserting it into location {id}")
-			update_item(id, SuruID, name, price, availability, dateLastSeen, description, image)
-			
+			logging.info(f"Item {id} stats: {SuruID, name, price, availability}")
+			update_item(
+				id,
+				SuruID=SuruID,
+				name=name,
+				price=price, # None (no price on the page) keeps the last known price
+				availability=availability,
+				# "Last seen" only moves while the item is in stock
+				dateLastSeen=now.strftime("%m/%d/%Y") if inStockStamp else None,
+				timeLastSeen=now.strftime("%H:%M") if inStockStamp else None,
+				lastChecked=checked,
+			)
+			if price is not None:
+				add_price_history(id, SuruID, price, availability, checked)
+			counts["updated"] += 1
+
 		except Exception as e:
+			# One bad page shouldn't stop the rest of the wishlist from updating.
 			logging.error(f"Error scraping {url}:{e}")
-			break
+			counts["failed"] += 1
+
+	return counts
 
 # DONE: 
 def getSoup(url:str):
@@ -66,7 +84,8 @@ def getSoup(url:str):
 	
 	response = requests.get(url, timeout=10, headers=spoof)
 	if response.status_code != 200:
-		logging.error(f"FAILED TO LOCATE SOUP: {response.status_code}") 
+		# 403 here is usually suruga-ya.jp's Cloudflare bot check; 503 the .com maintenance page.
+		logging.error(f"FAILED TO LOCATE SOUP: {response.status_code} for {url}")
 		return None
 	return BeautifulSoup(response.content, "lxml")
 
