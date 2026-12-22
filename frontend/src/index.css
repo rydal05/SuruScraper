@@ -1,0 +1,26 @@
+/*
+ * Tailwind without its Preflight reset: the site's look relies on the browser's default
+ * typography, headings, form controls and tables, exactly as the old Jinja pages did.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  --color-page: #eaecec;
+  --color-brand: red;
+  --color-footer-light: #d0d0d0;
+  --color-footer-dark: #bdbdbd;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background-color: var(--color-page);
+  }
+}

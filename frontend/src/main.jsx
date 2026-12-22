@@ -1,0 +1,19 @@
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BrowserRouter } from 'react-router-dom'
+import App from './App'
+import { FlashProvider } from './lib/flash'
+import { SessionProvider } from './lib/session'
+import './index.css'
+
+createRoot(document.getElementById('root')).render(
+  <StrictMode>
+    <BrowserRouter>
+      <SessionProvider>
+        <FlashProvider>
+          <App />
+        </FlashProvider>
+      </SessionProvider>
+    </BrowserRouter>
+  </StrictMode>,
+)
